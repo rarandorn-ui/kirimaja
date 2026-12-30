@@ -39,15 +39,15 @@ class MainActivity : Activity() {
         const val REQ_SEND_TREE = 12
         const val REQ_DEST_TREE = 13
 
-        const val C_NAVY = 0xFF1A1E3A.toInt()
-        const val C_NAVY_DK = 0xFF141733.toInt()
-        const val C_LINE = 0xFF2B3052.toInt()
-        const val C_CYAN = 0xFF00D0E8.toInt()
-        const val C_WHITE = 0xFFFFFFFF.toInt()
-        const val C_GREY = 0xFF9DA3B8.toInt()
-        const val C_PURPLE = 0xFFC95BF0.toInt()
-        const val C_TRACK = 0xFF343A5E.toInt()
-        const val C_RED = 0xFFFF6B6B.toInt()
+        val C_NAVY = 0xFF1A1E3A.toInt()
+        val C_NAVY_DK = 0xFF141733.toInt()
+        val C_LINE = 0xFF2B3052.toInt()
+        val C_CYAN = 0xFF00D0E8.toInt()
+        val C_WHITE = 0xFFFFFFFF.toInt()
+        val C_GREY = 0xFF9DA3B8.toInt()
+        val C_PURPLE = 0xFFC95BF0.toInt()
+        val C_TRACK = 0xFF343A5E.toInt()
+        val C_RED = 0xFFFF6B6B.toInt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
