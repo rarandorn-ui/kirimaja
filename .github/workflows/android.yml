@@ -46,8 +46,8 @@ jobs:
         if: success()
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk out/KirimAja-0.2.0-release.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk out/KirimAja-0.2.0-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/KirimAja-0.3.0-release.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/KirimAja-0.3.0-debug.apk
 
       - uses: actions/upload-artifact@v4
         if: success()
@@ -59,20 +59,19 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0
-          name: KirimAja v0.2.0 - tampilan ala Send Files To TV
+          tag_name: v0.3.0
+          name: KirimAja v0.3.0 - terima otomatis
           body: |
-            KirimAja v0.2.0: tampilan baru yang mengikuti gaya Send Files To TV 1.4.22.
+            KirimAja v0.3.0: penerimaan otomatis, tanpa perlu menekan RECEIVE.
 
             Yang baru:
-            - Layar utama pecah dua: SEND (sian) dan RECEIVE (biru dongker), teks tebal condensed
-            - Layar Select file bergaya daftar folder sian
-            - Layar pilih perangkat: ikon perangkat sian, nama + IP
-            - Layar transfer: ikon kirim/terima, "To KM8 : file.mp4", status Completed ungu, garis progres sian
-            - Layar Receive: menunggu file, folder tujuan, alamat web laptop
-            - Layar Settings: folder simpan, nama perangkat, web sender, riwayat, tentang
-            - Perangkat di sekitar selalu mengirim sinyal; yang belum aktif tampak redup
-            - Dukungan tombol D-pad Android TV (fokus diberi bingkai)
+            - Penerimaan (TCP 47821 + web 47822) langsung aktif begitu KirimAja dibuka di layar depan
+            - Berhenti otomatis saat aplikasi ditinggal, jadi tetap aman
+            - Home: tombol RECEIVE jadi penanda "SIAP MENERIMA - OTOMATIS" plus IP:port
+            - Layar Receive: tanpa tombol Start, ada "Jeda sementara" dan kartu progres file masuk
+            - File masuk saat masih di Home langsung pindah ke layar Transfer
+            - Layar pilih perangkat: petunjuk baru, perangkat yang belum siap diarahkan untuk membuka KirimAja
+            - About di Settings tanpa sub-judul
 
             Tetap tanpa iklan, tanpa analytics, tanpa billing.
           files: out/*.apk

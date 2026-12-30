@@ -32,7 +32,9 @@ class MainActivity : Activity() {
     private var screen = Screen.HOME
     private val picked = ArrayList<SendItem>()
     private var transferListBox: LinearLayout? = null
+    private var recvProgressBox: LinearLayout? = null
     private var newestFirst = true
+    private var paused = false
 
     companion object {
         const val REQ_DOC = 11
@@ -59,11 +61,17 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (isAutoReceive()) Engine.startReceive()
+        // Baru v0.3.0: penerima selalu siaga otomatis selama layar KirimAja terbuka.
+        paused = false
+        if (!Engine.startReceive()) {
+            toast(Engine.lastError ?: "Gagal mengaktifkan mode terima")
+        }
+        render()
     }
 
     override fun onStop() {
         super.onStop()
+        // Batas aman: port ditutup begitu aplikasi ditinggal.
         Engine.stopReceive()
     }
 
@@ -83,11 +91,26 @@ class MainActivity : Activity() {
     }
 
     private fun onEngineChange() {
-        if (screen == Screen.TRANSFERS && transferListBox != null) fillTransfers() else render()
+        // File masuk saat pengguna masih di Home -> pindah otomatis ke daftar transfer.
+        if (screen == Screen.HOME && Engine.active.any { it.dir == "IN" }) {
+            screen = Screen.TRANSFERS
+            render()
+            return
+        }
+        if (screen == Screen.TRANSFERS && transferListBox != null) {
+            fillTransfers()
+            return
+        }
+        if (screen == Screen.RECEIVE && recvProgressBox != null && Engine.receiving) {
+            fillReceiveProgress()
+            return
+        }
+        render()
     }
 
     private fun render() {
         transferListBox = null
+        recvProgressBox = null
         val v: View = when (screen) {
             Screen.HOME -> buildHome()
             Screen.PICK -> buildPick()
@@ -111,38 +134,113 @@ class MainActivity : Activity() {
         val sendFg = if (topCyan) C_NAVY else C_CYAN
         val recvBg = if (topCyan) C_NAVY else C_CYAN
         val recvFg = if (topCyan) C_CYAN else C_NAVY
-        val send = half("SEND", sendBg, sendFg, if (tv) 92f else 58f, true)
-        val recv = half("RECEIVE", recvBg, recvFg, if (tv) 70f else 42f, false)
+        val send = sendHalf(sendBg, sendFg, if (tv) 92f else 58f)
+        val recv = receiveHalf(recvBg, recvFg, if (tv) 70f else 42f)
         root.addView(send, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(recv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         return root
     }
 
-    private fun half(label: String, bg: Int, fg: Int, size: Float, isSend: Boolean): FrameLayout {
+    private fun sendHalf(bg: Int, fg: Int, size: Float): FrameLayout {
         val fl = FrameLayout(this)
         fl.setBackgroundColor(bg)
-        val t = txt(label, size, fg, true, true)
+        val t = txt("SEND", size, fg, true, true)
         t.gravity = Gravity.CENTER
         t.letterSpacing = 0.03f
         fl.addView(t, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        if (isSend) {
-            val gear = ImageButton(this)
-            gear.setImageResource(R.drawable.ic_settings)
-            gear.setColorFilter(fg)
-            gear.background = null
-            gear.setPadding(dp(10), dp(10), dp(10), dp(10))
-            gear.contentDescription = "Setelan"
-            gear.setOnClickListener { screen = Screen.SETTINGS; render() }
-            val glp = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP)
-            glp.topMargin = dp(8)
-            glp.rightMargin = dp(8)
-            fl.addView(gear, glp)
-        }
+        val gear = ImageButton(this)
+        gear.setImageResource(R.drawable.ic_settings)
+        gear.setColorFilter(fg)
+        gear.background = null
+        gear.setPadding(dp(10), dp(10), dp(10), dp(10))
+        gear.contentDescription = "Setelan"
+        gear.setOnClickListener { screen = Screen.SETTINGS; render() }
+        val glp = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP)
+        glp.topMargin = dp(8)
+        glp.rightMargin = dp(8)
+        fl.addView(gear, glp)
         fl.isFocusable = true
         fl.isClickable = true
-        fl.setOnClickListener { if (isSend) onSendClicked() else onReceiveClicked() }
+        fl.setOnClickListener { onSendClicked() }
         fl.setOnFocusChangeListener { _, has -> fl.setForeground(if (has) focusBorder() else null) }
         return fl
+    }
+
+    private fun receiveHalf(bg: Int, fg: Int, size: Float): FrameLayout {
+        val fl = FrameLayout(this)
+        fl.setBackgroundColor(bg)
+        val tv = Engine.isTv
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.gravity = Gravity.CENTER_HORIZONTAL
+        val label = txt("RECEIVE", size, fg, true, true)
+        label.gravity = Gravity.CENTER
+        label.letterSpacing = 0.03f
+        box.addView(label)
+
+        val ip = Engine.localIp()
+        val addr = if (ip.isEmpty()) "" else ip + ":" + Proto.HTTP_PORT
+        val errColor = if (tv) C_NAVY else C_RED
+        val chipText: String
+        val chipColor: Int
+        val showDot: Boolean
+        val subText: String
+        val subColor: Int
+        if (paused) {
+            chipText = "DIJEDA SEMENTARA"
+            chipColor = fg
+            showDot = false
+            subText = "Ketuk untuk menerima lagi"
+            subColor = fg
+        } else if (Engine.receiving) {
+            chipText = "SIAP MENERIMA · OTOMATIS"
+            chipColor = fg
+            showDot = true
+            subText = if (addr.isEmpty()) "Tidak ada Wi-Fi" else addr
+            subColor = fg
+        } else {
+            chipText = Engine.lastError ?: "TIDAK AKTIF"
+            chipColor = errColor
+            showDot = false
+            subText = "Ketuk untuk mencoba lagi"
+            subColor = errColor
+        }
+        val chip = statusChip(chipText, chipColor, showDot, if (tv) 15f else 11f)
+        val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        clp.topMargin = dp(if (tv) 10 else 8)
+        box.addView(chip, clp)
+        val sub = txt(subText, if (tv) 14f else 11f, subColor)
+        sub.gravity = Gravity.CENTER
+        val slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        slp.topMargin = dp(if (tv) 8 else 6)
+        box.addView(sub, slp)
+
+        fl.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        fl.isFocusable = true
+        fl.isClickable = true
+        fl.setOnClickListener { onReceiveClicked() }
+        fl.setOnFocusChangeListener { _, has -> fl.setForeground(if (has) focusBorder() else null) }
+        return fl
+    }
+
+    private fun statusChip(label: String, color: Int, dot: Boolean, textSize: Float): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.HORIZONTAL
+        c.gravity = Gravity.CENTER_VERTICAL
+        c.setPadding(dp(12), dp(5), dp(12), dp(5))
+        c.background = rounded(0x00000000, color, 1, 20)
+        if (dot) {
+            val d = View(this)
+            d.background = rounded(color, color, 0, 4)
+            val dlp = LinearLayout.LayoutParams(dp(8), dp(8))
+            dlp.marginEnd = dp(7)
+            c.addView(d, dlp)
+        }
+        val t = txt(label, textSize, color, true)
+        t.isSingleLine = true
+        if (textSize >= 14f) t.letterSpacing = 0.04f
+        c.addView(t)
+        return c
     }
 
     private fun focusBorder(): GradientDrawable {
@@ -160,20 +258,25 @@ class MainActivity : Activity() {
     }
 
     private fun onReceiveClicked() {
-        setAutoReceive(true)
+        paused = false
         if (!Engine.startReceive()) {
-            setAutoReceive(false)
             toast(Engine.lastError ?: "Gagal mengaktifkan mode terima")
+            render()
             return
         }
         screen = Screen.RECEIVE
         render()
     }
 
-    private fun stopReceiveFlow() {
-        setAutoReceive(false)
+    private fun pauseReceive() {
+        paused = true
         Engine.stopReceive()
-        screen = Screen.HOME
+        render()
+    }
+
+    private fun resumeReceive() {
+        paused = false
+        if (!Engine.startReceive()) toast(Engine.lastError ?: "Gagal mengaktifkan mode terima")
         render()
     }
 
@@ -221,7 +324,7 @@ class MainActivity : Activity() {
             .filter { now - it.lastSeen <= Proto.DEVICE_TIMEOUT_MS }
             .sortedWith(compareByDescending<Device> { it.ready }.thenBy { it.name.lowercase() })
         if (list.isEmpty()) {
-            val empty = txt("Tidak ada perangkat ditemukan.\nPastikan perangkat lain memakai KirimAja, Wi-Fi sama, dan mode RECEIVE aktif.", 13f, C_GREY)
+            val empty = txt("Tidak ada perangkat ditemukan.\nBuka KirimAja di HP/TV tujuan dan pastikan Wi-Fi-nya sama. Penerimaan di perangkat tujuan aktif otomatis selama aplikasinya terbuka.", 13f, C_GREY)
             empty.setPadding(0, dp(40), 0, 0)
             col.addView(empty, widthWithTop(dp(10)))
         }
@@ -246,11 +349,16 @@ class MainActivity : Activity() {
             row.isClickable = true
             row.isFocusable = true
             row.setOnClickListener {
-                if (!d.ready) toast("Aktifkan mode RECEIVE di " + d.name + " dulu")
+                if (!d.ready) toast("Buka KirimAja di " + d.name + " dulu. Penerimaan otomatis aktif begitu aplikasinya terbuka.")
                 else sendTo(d)
             }
             col.addView(row)
             col.addView(divider())
+        }
+        if (list.isNotEmpty()) {
+            val hint = txt("Di perangkat tujuan cukup buka KirimAja, penerimaan aktif otomatis tanpa menekan RECEIVE.", 12f, C_GREY)
+            hint.setPadding(0, dp(16), 0, 0)
+            col.addView(hint, widthWithTop(0))
         }
         val sv = ScrollView(this)
         sv.setBackgroundColor(C_NAVY)
@@ -369,7 +477,12 @@ class MainActivity : Activity() {
         col.gravity = Gravity.CENTER_HORIZONTAL
         col.setPadding(dp(24), dp(16), dp(24), dp(24))
         col.addView(icon(R.drawable.ic_download, 84, C_CYAN), topMarginLp(dp(24)))
-        val title = txt(if (on) "Waiting for files..." else "Receive is off", 28f, C_CYAN, true, true)
+        val titleText = when {
+            paused -> "Receive is paused"
+            on -> "Waiting for files..."
+            else -> "Receive is off"
+        }
+        val title = txt(titleText, 28f, C_CYAN, true, true)
         title.gravity = Gravity.CENTER
         col.addView(title, topMarginLp(dp(10)))
         val name = txt(Engine.selfName, 18f, C_WHITE, true)
@@ -411,23 +524,91 @@ class MainActivity : Activity() {
         card2.addView(c2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card2.setOnClickListener { if (ip.isNotEmpty()) copyText(url) }
         col.addView(card2, widthWithTop(dp(12)))
-        val btn = txt(if (on) "Stop receiving" else "Start RECEIVE", 16f, if (on) C_CYAN else C_NAVY, true)
-        btn.gravity = Gravity.CENTER
-        btn.setPadding(dp(20), dp(14), dp(20), dp(14))
-        btn.background = if (on) rounded(C_NAVY, C_CYAN, 2, 4) else rounded(C_CYAN, C_CYAN, 2, 4)
-        btn.isFocusable = true
-        btn.isClickable = true
-        btn.setOnClickListener { if (on) stopReceiveFlow() else onReceiveClicked() }
-        col.addView(btn, widthWithTop(dp(26)))
-        val note = txt("File disimpan otomatis tanpa konfirmasi dan tanpa PIN.\nMode terima aktif selama layar KirimAja terbuka.", 12f, C_GREY)
+
+        // Kartu progres file yang sedang masuk (baru v0.3.0).
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        col.addView(box, widthWithTop(dp(4)))
+        recvProgressBox = box
+        fillReceiveProgress()
+
+        // Pengganti tombol Start/Stop: penanda status + tombol jeda sementara.
+        val chipLabel = when {
+            paused -> "DIJEDA SEMENTARA"
+            on -> "AKTIF OTOMATIS SELAMA DI LAYAR"
+            else -> Engine.lastError ?: "TIDAK AKTIF"
+        }
+        val chip = statusChip(chipLabel, if (paused || on) C_CYAN else C_RED, on, 11f)
+        val chipWrap = LinearLayout(this)
+        chipWrap.orientation = LinearLayout.HORIZONTAL
+        chipWrap.gravity = Gravity.CENTER_HORIZONTAL
+        chipWrap.addView(chip)
+        col.addView(chipWrap, widthWithTop(dp(18)))
+
+        val ghostLabel = if (paused) "Lanjutkan" else "Jeda sementara"
+        val ghostActive = paused || on
+        val ghost = txt(ghostLabel, 13f, if (ghostActive) C_GREY else C_TRACK, false)
+        ghost.gravity = Gravity.CENTER
+        ghost.setPadding(dp(18), dp(8), dp(18), dp(8))
+        ghost.background = rounded(0x00000000, C_LINE, 1, 20)
+        ghost.isFocusable = true
+        ghost.isClickable = ghostActive
+        ghost.setOnClickListener {
+            if (paused) resumeReceive()
+            else if (Engine.receiving) pauseReceive()
+        }
+        val ghostWrap = LinearLayout(this)
+        ghostWrap.orientation = LinearLayout.HORIZONTAL
+        ghostWrap.gravity = Gravity.CENTER_HORIZONTAL
+        ghostWrap.addView(ghost)
+        col.addView(ghostWrap, widthWithTop(dp(12)))
+
+        val note = txt("File disimpan otomatis tanpa konfirmasi dan tanpa PIN.\nPenerimaan aktif selama layar KirimAja terbuka.", 12f, C_GREY)
         note.gravity = Gravity.CENTER
-        col.addView(note, topMarginLp(dp(16)))
+        col.addView(note, topMarginLp(dp(14)))
         val sv = ScrollView(this)
         sv.setBackgroundColor(C_NAVY)
         sv.isFillViewport = true
         sv.addView(col)
         root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         return root
+    }
+
+    private fun fillReceiveProgress() {
+        val box = recvProgressBox ?: return
+        box.removeAllViews()
+        val incoming = Engine.active.filter { it.dir == "IN" }
+        for (t in incoming) {
+            val pct = if (t.total > 0) ((t.done * 100) / t.total).toInt().coerceIn(0, 100) else 0
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.setPadding(dp(14), dp(12), dp(14), dp(10))
+            card.background = rounded(C_NAVY_DK, C_CYAN, 1, 8)
+            val top = LinearLayout(this)
+            top.orientation = LinearLayout.HORIZONTAL
+            top.gravity = Gravity.CENTER_VERTICAL
+            val ic = icon(R.drawable.ic_download, 26, C_CYAN)
+            (ic.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(12)
+            top.addView(ic)
+            val col = LinearLayout(this)
+            col.orientation = LinearLayout.VERTICAL
+            col.addView(txt("From " + t.peer + " : " + t.name, 14f, C_WHITE, true))
+            col.addView(txt("Transferring: " + pct + "%", 12.5f, C_GREY))
+            top.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(top)
+            val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+            pb.max = 1000
+            pb.progress = pct * 10
+            pb.progressTintList = ColorStateList.valueOf(C_CYAN)
+            pb.progressBackgroundTintList = ColorStateList.valueOf(C_TRACK)
+            val plp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4))
+            plp.topMargin = dp(9)
+            card.addView(pb, plp)
+            val slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            slp.topMargin = dp(6)
+            card.addView(txt(fmtBytes(t.done) + " / " + fmtBytes(t.total), 11.5f, C_GREY), slp)
+            box.addView(card, widthWithTop(dp(10)))
+        }
     }
 
     // ---------- SETELAN ----------
@@ -449,7 +630,7 @@ class MainActivity : Activity() {
             toast("Riwayat dihapus")
             render()
         })
-        col.addView(optionRow(R.drawable.ic_android, "About", "KirimAja 0.2.0 - Tanpa iklan, tanpa analytics", "") { toast("KirimAja 0.2.0") })
+        col.addView(optionRow(R.drawable.ic_android, "About", "", "") { toast("KirimAja 0.3.0") })
         val sv = ScrollView(this)
         sv.setBackgroundColor(C_NAVY)
         sv.isFillViewport = true
@@ -607,10 +788,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- PENERIMAAN PREFERENSI & PEMILIH FILE ----------
-
-    private fun isAutoReceive(): Boolean = getSharedPreferences("kirimaja", MODE_PRIVATE).getBoolean("auto_receive", false)
-    private fun setAutoReceive(v: Boolean) { getSharedPreferences("kirimaja", MODE_PRIVATE).edit().putBoolean("auto_receive", v).apply() }
+    // ---------- PEMILIH FILE ----------
 
     private fun pickDestTree() {
         try {
