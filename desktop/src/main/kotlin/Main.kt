@@ -277,7 +277,7 @@ class MainFrame : JFrame("KirimAja Desktop") {
             root.walkTopDown().forEach { if (it.isFile) files.add(it) }
         } else {
             val fc = JFileChooser()
-            fc.multiSelectionEnabled = true
+            fc.setMultiSelectionEnabled(true)
             if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return
             files.addAll(fc.selectedFiles)
         }
