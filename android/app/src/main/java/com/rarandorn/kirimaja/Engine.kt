@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class Device(val id: String, val name: String, val type: String, val ip: String, val port: Int, val lastSeen: Long)
+data class Device(val id: String, val name: String, val type: String, val ip: String, val port: Int, val lastSeen: Long, val ready: Boolean = true)
 
 data class SendItem(val uri: Uri, val name: String, val size: Long)
 
@@ -46,9 +46,15 @@ object Engine {
         prefs.getString("self_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("self_id", it).apply() }
     }
 
-    val selfName: String by lazy {
-        val saved = prefs.getString("self_name", null)
-        if (!saved.isNullOrBlank()) saved else (Build.MODEL ?: "Android").also { prefs.edit().putString("self_name", it).apply() }
+    val selfName: String
+        get() = prefs.getString("self_name", null)?.takeIf { it.isNotBlank() } ?: (Build.MODEL ?: "Android")
+
+    fun setSelfName(n: String) {
+        val clean = n.trim()
+        if (clean.isEmpty()) return
+        prefs.edit().putString("self_name", clean).apply()
+        try { announce() } catch (_: Exception) { }
+        notifyChange()
     }
 
     val isTv: Boolean by lazy {
@@ -145,7 +151,7 @@ object Engine {
                         val id = j.optString("id")
                         if (id.isEmpty() || id == selfId) continue
                         val host = p.address?.hostAddress ?: ""
-                        devices[id] = Device(id, j.optString("name", "Perangkat"), j.optString("type", "phone"), host, j.optInt("port", Proto.TCP_PORT), System.currentTimeMillis())
+                        devices[id] = Device(id, j.optString("name", "Perangkat"), j.optString("type", "phone"), host, j.optInt("port", Proto.TCP_PORT), System.currentTimeMillis(), j.optBoolean("ready", true))
                         notifyChange()
                     } catch (_: Exception) { }
                 }
@@ -157,7 +163,9 @@ object Engine {
         Thread {
             while (listening.get()) {
                 try {
-                    if (receiving) announce()
+                    // Selalu mengirim sinyal supaya perangkat sekitar tetap terlihat,
+                    // walaupun mode terima belum aktif.
+                    announce()
                     val now = System.currentTimeMillis()
                     var changed = false
                     val it = devices.entries.iterator()
@@ -177,7 +185,7 @@ object Engine {
 
     private fun announce() {
         val s = udp ?: return
-        val j = JSONObject().put("magic", Proto.MAGIC).put("id", selfId).put("name", selfName).put("type", selfType).put("port", Proto.TCP_PORT)
+        val j = JSONObject().put("magic", Proto.MAGIC).put("id", selfId).put("name", selfName).put("type", selfType).put("port", Proto.TCP_PORT).put("ready", receiving)
         val data = j.toString().toByteArray(Charsets.UTF_8)
         for (addr in broadcastAddresses()) {
             try { s.send(DatagramPacket(data, data.size, addr, Proto.UDP_PORT)) } catch (_: Exception) { }
@@ -196,6 +204,7 @@ object Engine {
             Thread { acceptLoop(s) }.start()
             val w = WebServer(app)
             if (w.start()) web = w
+            try { announce() } catch (_: Exception) { }
             notifyChange()
             true
         } catch (e: Exception) {
@@ -215,6 +224,7 @@ object Engine {
         server = null
         try { web?.stop() } catch (_: Exception) { }
         web = null
+        try { announce() } catch (_: Exception) { }
         notifyChange()
     }
 

@@ -1,55 +1,59 @@
 package com.rarandorn.kirimaja
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity : Activity() {
 
-    private lateinit var root: LinearLayout
-    private var pendingDevice: Device? = null
+    private enum class Screen { HOME, PICK, DEVICES, TRANSFERS, RECEIVE, SETTINGS }
+
+    private var screen = Screen.HOME
+    private val picked = ArrayList<SendItem>()
+    private var transferListBox: LinearLayout? = null
+    private var newestFirst = true
 
     companion object {
-        const val REQ_FILES = 11
+        const val REQ_DOC = 11
         const val REQ_SEND_TREE = 12
         const val REQ_DEST_TREE = 13
-        const val C_BG = 0xFF0F1219.toInt()
-        const val C_TXT = 0xFFEEF1F8.toInt()
-        const val C_MUTED = 0xFF98A2B8.toInt()
-        const val C_ACCENT = 0xFF4F46E5.toInt()
-        const val C_OK = 0xFF12946A.toInt()
-        const val C_DARKBTN = 0xFF1B2030.toInt()
-        const val C_DARKTXT = 0xFFDBE1F2.toInt()
+
+        const val C_NAVY = 0xFF1A1E3A.toInt()
+        const val C_NAVY_DK = 0xFF141733.toInt()
+        const val C_LINE = 0xFF2B3052.toInt()
+        const val C_CYAN = 0xFF00D0E8.toInt()
+        const val C_WHITE = 0xFFFFFFFF.toInt()
+        const val C_GREY = 0xFF9DA3B8.toInt()
+        const val C_PURPLE = 0xFFC95BF0.toInt()
+        const val C_TRACK = 0xFF343A5E.toInt()
+        const val C_RED = 0xFFFF6B6B.toInt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.init(applicationContext)
-        val scroll = ScrollView(this)
-        scroll.setBackgroundColor(C_BG)
-        scroll.isFillViewport = true
-        root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        val p = dp(20)
-        root.setPadding(p, p, p, p)
-        scroll.addView(root)
-        setContentView(scroll)
-        Engine.onChange = { runOnUiThread { if (!isFinishing) render() } }
+        Engine.onChange = { runOnUiThread { if (!isFinishing && !isDestroyed) onEngineChange() } }
         render()
     }
 
@@ -63,187 +67,550 @@ class MainActivity : Activity() {
         Engine.stopReceive()
     }
 
-    private fun isAutoReceive(): Boolean = getSharedPreferences("kirimaja", MODE_PRIVATE).getBoolean("auto_receive", false)
-    private fun setAutoReceive(v: Boolean) { getSharedPreferences("kirimaja", MODE_PRIVATE).edit().putBoolean("auto_receive", v).apply() }
+    override fun onDestroy() {
+        Engine.onChange = null
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when (screen) {
+            Screen.HOME -> super.onBackPressed()
+            Screen.PICK -> { screen = Screen.HOME; render() }
+            Screen.DEVICES -> { screen = Screen.PICK; render() }
+            else -> { screen = Screen.HOME; render() }
+        }
+    }
+
+    private fun onEngineChange() {
+        if (screen == Screen.TRANSFERS && transferListBox != null) fillTransfers() else render()
+    }
 
     private fun render() {
-        root.removeAllViews()
-        buildHeader()
-        buildReceive()
-        buildFolder()
-        buildTransfers()
-        buildDevices()
-        buildHistory()
-    }
-
-    private fun buildHeader() {
-        root.addView(label("KirimAja", 28f, true, C_TXT))
-        val ip = Engine.localIp()
-        val conn = if (ip.isNotEmpty()) " - " + ip else " - tidak terhubung ke Wi-Fi"
-        root.addView(label(Engine.selfName + " - " + Engine.selfTypeLabel + conn, 13f, false, C_MUTED, 4))
-        root.addView(space(10))
-    }
-
-    private fun buildReceive() {
-        val on = Engine.receiving
-        val b = action(if (on) "\u25CF  TERIMA FILE: AKTIF" else "\u25CB  TERIMA FILE: MATI", if (on) C_OK else C_ACCENT, Color.WHITE) { toggleReceive() }
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        root.addView(b, lp(LinearLayout.LayoutParams.MATCH_PARENT, dp(68)))
-        root.addView(space(6))
-        val ip = Engine.localIp()
-        val msg = if (on) "Auto-terima aktif: file dari HP/TV/laptop langsung disimpan, tanpa konfirmasi dan tanpa PIN.\nWeb pengirim di laptop: buka http://" + ip + ":" + Proto.HTTP_PORT
-        else "Ketuk untuk aktifkan penerimaan otomatis. Mode ini hanya menyala selama layar KirimAja terbuka."
-        root.addView(label(msg, 14f, false, if (on) 0xFF9FF3D4.toInt() else C_MUTED))
-        root.addView(space(14))
-        root.addView(divider())
-        root.addView(space(10))
-    }
-
-    private fun buildFolder() {
-        root.addView(label("Folder tujuan", 18f, true, C_TXT))
-        root.addView(label(Engine.storage.folderLabel(), 15f, false, C_TXT, 2))
-        root.addView(label("File yang diterima otomatis disimpan ke folder ini. Di Android 11+ folder kartu SD dipilih sekali lewat pemilih folder sistem.", 12f, false, C_MUTED, 2))
-        val b = action("Ubah folder tujuan", C_DARKBTN, C_DARKTXT) { pickDestTree() }
-        root.addView(b, lp(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52), 4))
-        root.addView(space(8))
-        root.addView(divider())
-        root.addView(space(10))
-    }
-
-    private fun buildTransfers() {
-        val list = Engine.active.toList()
-        if (list.isEmpty()) return
-        root.addView(label("Transfer berjalan", 18f, true, C_TXT))
-        for (t in list) {
-            val pct = if (t.total > 0) ((t.done * 100) / t.total).toInt().coerceIn(0, 100) else 0
-            val arrow = if (t.dir == "IN") "\u2B07" else "\u2B06"
-            val sp = if (t.speed > 0) " - " + fmtBytes(t.speed) + "/dtk" else ""
-            root.addView(label(arrow + " " + t.name + "\n" + t.status + " - " + pct + "% dari " + fmtBytes(t.total) + sp + " - " + t.peer, 14f, false, C_TXT, 4))
-            val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-            pb.max = 100
-            pb.progress = pct
-            root.addView(pb, lp(LinearLayout.LayoutParams.MATCH_PARENT, dp(10), 6))
+        transferListBox = null
+        val v: View = when (screen) {
+            Screen.HOME -> buildHome()
+            Screen.PICK -> buildPick()
+            Screen.DEVICES -> buildDevices()
+            Screen.TRANSFERS -> buildTransfers()
+            Screen.RECEIVE -> buildReceive()
+            Screen.SETTINGS -> buildSettings()
         }
-        root.addView(space(6))
-        root.addView(divider())
-        root.addView(space(10))
+        setContentView(v)
     }
 
-    private fun buildDevices() {
-        root.addView(label("Perangkat di sekitar", 18f, true, C_TXT))
+    // ---------- HOME: layar pecah SEND / RECEIVE ----------
+
+    private fun buildHome(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        val tv = Engine.isTv
+        val topCyan = !tv
+        val sendBg = if (topCyan) C_CYAN else C_NAVY
+        val sendFg = if (topCyan) C_NAVY else C_CYAN
+        val recvBg = if (topCyan) C_NAVY else C_CYAN
+        val recvFg = if (topCyan) C_CYAN else C_NAVY
+        val send = half("SEND", sendBg, sendFg, if (tv) 92f else 58f, true)
+        val recv = half("RECEIVE", recvBg, recvFg, if (tv) 70f else 42f, false)
+        root.addView(send, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(recv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
+    }
+
+    private fun half(label: String, bg: Int, fg: Int, size: Float, isSend: Boolean): FrameLayout {
+        val fl = FrameLayout(this)
+        fl.setBackgroundColor(bg)
+        val t = txt(label, size, fg, true, true)
+        t.gravity = Gravity.CENTER
+        t.letterSpacing = 0.03f
+        fl.addView(t, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        if (isSend) {
+            val gear = ImageButton(this)
+            gear.setImageResource(R.drawable.ic_settings)
+            gear.setColorFilter(fg)
+            gear.background = null
+            gear.setPadding(dp(10), dp(10), dp(10), dp(10))
+            gear.contentDescription = "Setelan"
+            gear.setOnClickListener { screen = Screen.SETTINGS; render() }
+            val glp = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP)
+            glp.topMargin = dp(8)
+            glp.rightMargin = dp(8)
+            fl.addView(gear, glp)
+        }
+        fl.isFocusable = true
+        fl.isClickable = true
+        fl.setOnClickListener { if (isSend) onSendClicked() else onReceiveClicked() }
+        fl.setOnFocusChangeListener { _, has -> fl.setForeground(if (has) focusBorder() else null) }
+        return fl
+    }
+
+    private fun focusBorder(): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.RECTANGLE
+        d.setColor(0x00000000)
+        d.setStroke(dp(4), C_WHITE)
+        return d
+    }
+
+    private fun onSendClicked() {
+        picked.clear()
+        screen = Screen.PICK
+        render()
+    }
+
+    private fun onReceiveClicked() {
+        setAutoReceive(true)
+        if (!Engine.startReceive()) {
+            setAutoReceive(false)
+            toast(Engine.lastError ?: "Gagal mengaktifkan mode terima")
+            return
+        }
+        screen = Screen.RECEIVE
+        render()
+    }
+
+    private fun stopReceiveFlow() {
+        setAutoReceive(false)
+        Engine.stopReceive()
+        screen = Screen.HOME
+        render()
+    }
+
+    // ---------- SELECT FILE ----------
+
+    private fun buildPick(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        root.addView(topBar("Select file", { screen = Screen.HOME; render() }))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setBackgroundColor(C_NAVY)
+        col.addView(optionRow(R.drawable.ic_file, "File", "Pilih satu atau banyak file", "Multi") { pickDoc("*/*", null) })
+        col.addView(optionRow(R.drawable.ic_folder, "Folder", "Kirim semua isi folder", "1 folder") { pickFolderSend() })
+        col.addView(optionRow(R.drawable.ic_android, "APK", "Pasang di TV (sideload)", ".apk") { pickDoc("*/*", arrayOf("application/vnd.android.package-archive", "application/octet-stream", "application/zip")) })
+        col.addView(optionRow(R.drawable.ic_image, "Image", "Foto & screenshot", "image") { pickDoc("image/*", null) })
+        col.addView(optionRow(R.drawable.ic_video, "Video", "Film & rekaman", "video") { pickDoc("video/*", null) })
+        col.addView(optionRow(R.drawable.ic_music, "Audio", "Musik & suara", "audio") { pickDoc("audio/*", null) })
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_NAVY)
+        sv.isFillViewport = true
+        sv.addView(col)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
+    }
+
+    // ---------- PILIH PERANGKAT TUJUAN ----------
+
+    private fun buildDevices(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        root.addView(topBar("Send with KirimAja", { screen = Screen.PICK; render() }))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(16), dp(8), dp(16), dp(16))
+        col.addView(txt("Select a device from the list below to receive the transfer:", 15f, C_CYAN), widthWithTop(0))
+        var total = 0L
+        for (i in picked) if (i.size > 0) total += i.size
+        val sum = txt(picked.size.toString() + " file dipilih  -  " + fmtBytes(total), 12f, C_GREY)
+        col.addView(sum, widthWithTop(dp(6)))
         val now = System.currentTimeMillis()
-        val list = Engine.devices.values.filter { now - it.lastSeen <= Proto.DEVICE_TIMEOUT_MS }.sortedBy { it.name }
+        val list = Engine.devices.values
+            .filter { now - it.lastSeen <= Proto.DEVICE_TIMEOUT_MS }
+            .sortedWith(compareByDescending<Device> { it.ready }.thenBy { it.name.lowercase() })
         if (list.isEmpty()) {
-            root.addView(label("Belum ada perangkat. Pastikan Wi-Fi sama dan status Terima File di perangkat tujuan AKTIF.", 13f, false, C_MUTED, 4))
-        } else {
-            for (d in list) {
-                val row = LinearLayout(this)
-                row.orientation = LinearLayout.HORIZONTAL
-                row.gravity = Gravity.CENTER_VERTICAL
-                val jenis = if (d.type == "tv") "Android TV" else if (d.type == "desktop") "Laptop" else "HP"
-                val name = label(d.name + "\n" + jenis + " - " + d.ip, 15f, true, C_TXT)
-                name.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                row.addView(name)
-                val bf = action("File", C_DARKBTN, C_DARKTXT) { pickFiles(d) }
-                bf.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) }
-                row.addView(bf)
-                val bd = action("Folder", C_DARKBTN, C_DARKTXT) { pickFolderSend(d) }
-                bd.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart = dp(8) }
-                row.addView(bd)
-                root.addView(row, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 6))
+            val empty = txt("Tidak ada perangkat ditemukan.\nPastikan perangkat lain memakai KirimAja, Wi-Fi sama, dan mode RECEIVE aktif.", 13f, C_GREY)
+            empty.setPadding(0, dp(40), 0, 0)
+            col.addView(empty, widthWithTop(dp(10)))
+        }
+        for (d in list) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, dp(12), 0, dp(12))
+            val iconRes = when (d.type) {
+                "tv" -> R.drawable.ic_device_tv
+                "desktop" -> R.drawable.ic_device_laptop
+                else -> R.drawable.ic_device_phone
             }
+            val ic = icon(iconRes, 36, if (d.ready) C_CYAN else C_GREY)
+            (ic.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(16)
+            row.addView(ic)
+            val c = LinearLayout(this)
+            c.orientation = LinearLayout.VERTICAL
+            c.addView(txt(d.name, 16f, if (d.ready) C_WHITE else C_GREY, true))
+            c.addView(txt(d.ip + (if (d.ready) "" else "  -  belum aktif"), 13f, C_GREY))
+            row.addView(c, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.isClickable = true
+            row.isFocusable = true
+            row.setOnClickListener {
+                if (!d.ready) toast("Aktifkan mode RECEIVE di " + d.name + " dulu")
+                else sendTo(d)
+            }
+            col.addView(row)
+            col.addView(divider())
         }
-        root.addView(space(8))
-        root.addView(divider())
-        root.addView(space(10))
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_NAVY)
+        sv.isFillViewport = true
+        sv.addView(col)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
     }
 
-    private fun buildHistory() {
-        val head = LinearLayout(this)
-        head.orientation = LinearLayout.HORIZONTAL
-        head.gravity = Gravity.CENTER_VERTICAL
-        val t = label("Riwayat", 18f, true, C_TXT)
-        t.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        head.addView(t)
-        val clr = action("Hapus", C_DARKBTN, C_DARKTXT) { Engine.clearHistory() }
-        clr.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44))
-        head.addView(clr)
-        root.addView(head, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 4))
-        val hm = Engine.history.take(30)
-        if (hm.isEmpty()) root.addView(label("Belum ada riwayat transfer.", 13f, false, C_MUTED, 4))
-        val fmt = SimpleDateFormat("dd/MM HH:mm", Locale("id", "ID"))
-        for (h in hm) {
-            val arah = if (h.dir == "IN") "diterima dari" else "dikirim ke"
-            val tanda = if (h.status == "selesai") "\u2713" else "\u2715"
-            val warna = if (h.status == "selesai") C_TXT else 0xFFFCA5A5.toInt()
-            root.addView(label(tanda + " " + h.name + " - " + fmtBytes(h.size) + "\n" + arah + " " + h.peer + " - " + h.status + " - " + fmt.format(Date(h.time)), 13f, false, warna, 3))
+    private fun sendTo(d: Device) {
+        val items = ArrayList(picked)
+        if (items.isEmpty()) { toast("Belum ada file dipilih"); return }
+        picked.clear()
+        toast("Mengirim " + items.size + " file ke " + d.name)
+        Engine.sendTo(d, items)
+        screen = Screen.TRANSFERS
+        render()
+    }
+
+    // ---------- DAFTAR TRANSFER ----------
+
+    private fun buildTransfers(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        root.addView(topBar("KirimAja", { screen = Screen.HOME; render() }, R.drawable.ic_sort, C_WHITE) { newestFirst = !newestFirst; render() })
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_NAVY)
+        sv.isFillViewport = true
+        sv.addView(box)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        transferListBox = box
+        fillTransfers()
+        return root
+    }
+
+    private fun fillTransfers() {
+        val box = transferListBox ?: return
+        box.removeAllViews()
+        for (t in Engine.active.toList()) {
+            val pct = if (t.total > 0) ((t.done * 100) / t.total).toInt().coerceIn(0, 100) else 0
+            val isOut = t.dir == "OUT"
+            val title = (if (isOut) "To " else "From ") + t.peer + " : " + t.name
+            val status = when (t.status) {
+                "mengirim", "menerima" -> "Transferring: " + pct + "%"
+                "menyambung" -> "Connecting..."
+                "menunggu" -> "Waiting..."
+                else -> t.status
+            }
+            box.addView(transferRow(if (isOut) R.drawable.ic_upload else R.drawable.ic_download, title, status, C_GREY, pct, fmtBytes(t.done) + " / " + fmtBytes(t.total)))
+        }
+        val hist = Engine.history.toList()
+        val sorted = if (newestFirst) hist.sortedByDescending { it.time } else hist.sortedBy { it.time }
+        for (h in sorted) {
+            val isOut = h.dir == "OUT"
+            val title = (if (isOut) "To " else "From ") + h.peer + " : " + h.name
+            val ok = h.status == "selesai"
+            box.addView(transferRow(if (isOut) R.drawable.ic_upload else R.drawable.ic_download, title, if (ok) "Completed" else h.status, if (ok) C_PURPLE else C_RED, if (ok) 100 else 0, fmtBytes(h.size)))
+        }
+        if (Engine.active.isEmpty() && sorted.isEmpty()) {
+            val t = txt("No transfers in progress", 14f, C_GREY)
+            t.gravity = Gravity.CENTER
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(140)
+            box.addView(t, lp)
         }
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun transferRow(iconRes: Int, title: String, status: String, statusColor: Int, pct: Int, sizeText: String): View {
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.VERTICAL
+        row.setPadding(dp(16), dp(14), dp(16), dp(12))
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
+        val ic = icon(iconRes, 30, C_CYAN)
+        (ic.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(14)
+        top.addView(ic)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(txt(title, 15f, C_WHITE, true))
+        col.addView(txt(status, 13f, statusColor))
+        top.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(top)
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        pb.max = 1000
+        pb.progress = pct * 10
+        pb.progressTintList = ColorStateList.valueOf(C_CYAN)
+        pb.progressBackgroundTintList = ColorStateList.valueOf(C_TRACK)
+        val plp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4))
+        plp.topMargin = dp(10)
+        row.addView(pb, plp)
+        val slp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        slp.topMargin = dp(6)
+        row.addView(txt(sizeText, 12f, C_GREY), slp)
+        wrap.addView(row)
+        wrap.addView(divider())
+        return wrap
+    }
 
-    private fun label(text: String, size: Float, bold: Boolean, color: Int, bottom: Int = 0): TextView {
+    // ---------- LAYAR RECEIVE ----------
+
+    private fun buildReceive(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        root.addView(topBar("Receive", { screen = Screen.HOME; render() }))
+        val on = Engine.receiving
+        val ip = Engine.localIp()
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        col.setPadding(dp(24), dp(16), dp(24), dp(24))
+        col.addView(icon(R.drawable.ic_download, 84, C_CYAN), topMarginLp(dp(24)))
+        val title = txt(if (on) "Waiting for files..." else "Receive is off", 28f, C_CYAN, true, true)
+        title.gravity = Gravity.CENTER
+        col.addView(title, topMarginLp(dp(10)))
+        val name = txt(Engine.selfName, 18f, C_WHITE, true)
+        name.gravity = Gravity.CENTER
+        col.addView(name, topMarginLp(dp(14)))
+        val sub = txt((if (ip.isEmpty()) "Tidak ada Wi-Fi" else ip) + "  -  " + Engine.selfTypeLabel, 13f, C_GREY)
+        col.addView(sub, topMarginLp(dp(2)))
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setPadding(dp(14), dp(12), dp(14), dp(12))
+        card.background = rounded(C_NAVY_DK, C_CYAN, 1, 6)
+        val r1 = LinearLayout(this)
+        r1.orientation = LinearLayout.HORIZONTAL
+        r1.gravity = Gravity.CENTER_VERTICAL
+        val fIc = icon(R.drawable.ic_folder, 28, C_CYAN)
+        (fIc.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(12)
+        r1.addView(fIc)
+        val c1 = LinearLayout(this)
+        c1.orientation = LinearLayout.VERTICAL
+        c1.addView(txt("SAVE TO", 11f, C_GREY, true))
+        c1.addView(txt(Engine.storage.folderLabel(), 14f, C_CYAN, true))
+        r1.addView(c1, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(r1)
+        card.setOnClickListener { pickDestTree() }
+        col.addView(card, widthWithTop(dp(26)))
+        val url = "http://" + ip + ":" + Proto.HTTP_PORT
+        val card2 = LinearLayout(this)
+        card2.orientation = LinearLayout.HORIZONTAL
+        card2.gravity = Gravity.CENTER_VERTICAL
+        card2.setPadding(dp(14), dp(12), dp(14), dp(12))
+        card2.background = rounded(C_NAVY_DK, C_CYAN, 1, 6)
+        val gIc = icon(R.drawable.ic_globe, 28, C_CYAN)
+        (gIc.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(12)
+        card2.addView(gIc)
+        val c2 = LinearLayout(this)
+        c2.orientation = LinearLayout.VERTICAL
+        c2.addView(txt("FROM COMPUTER", 11f, C_GREY, true))
+        c2.addView(txt(if (ip.isEmpty()) "Sambungkan ke Wi-Fi" else url, 14f, C_CYAN, true))
+        card2.addView(c2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card2.setOnClickListener { if (ip.isNotEmpty()) copyText(url) }
+        col.addView(card2, widthWithTop(dp(12)))
+        val btn = txt(if (on) "Stop receiving" else "Start RECEIVE", 16f, if (on) C_CYAN else C_NAVY, true)
+        btn.gravity = Gravity.CENTER
+        btn.setPadding(dp(20), dp(14), dp(20), dp(14))
+        btn.background = if (on) rounded(C_NAVY, C_CYAN, 2, 4) else rounded(C_CYAN, C_CYAN, 2, 4)
+        btn.isFocusable = true
+        btn.isClickable = true
+        btn.setOnClickListener { if (on) stopReceiveFlow() else onReceiveClicked() }
+        col.addView(btn, widthWithTop(dp(26)))
+        val note = txt("File disimpan otomatis tanpa konfirmasi dan tanpa PIN.\nMode terima aktif selama layar KirimAja terbuka.", 12f, C_GREY)
+        note.gravity = Gravity.CENTER
+        col.addView(note, topMarginLp(dp(16)))
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_NAVY)
+        sv.isFillViewport = true
+        sv.addView(col)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
+    }
+
+    // ---------- SETELAN ----------
+
+    private fun buildSettings(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(C_NAVY)
+        root.addView(topBar("Settings", { screen = Screen.HOME; render() }))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(optionRow(R.drawable.ic_folder, "Save to", Engine.storage.folderLabel(), "") { pickDestTree() })
+        col.addView(optionRow(R.drawable.ic_device_phone, "Device name", Engine.selfName, "") { renameDialog() })
+        val ip = Engine.localIp()
+        val url = "http://" + ip + ":" + Proto.HTTP_PORT
+        col.addView(optionRow(R.drawable.ic_globe, "Web sender", url, "Copy") { copyText(url) })
+        col.addView(optionRow(R.drawable.ic_history, "Clear history", Engine.history.size.toString() + " items", "") {
+            Engine.clearHistory()
+            toast("Riwayat dihapus")
+            render()
+        })
+        col.addView(optionRow(R.drawable.ic_android, "About", "KirimAja 0.2.0 - Tanpa iklan, tanpa analytics", "") { toast("KirimAja 0.2.0") })
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_NAVY)
+        sv.isFillViewport = true
+        sv.addView(col)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        return root
+    }
+
+    private fun renameDialog() {
+        val edit = EditText(this)
+        edit.setSingleLine(true)
+        edit.inputType = InputType.TYPE_CLASS_TEXT
+        edit.setText(Engine.selfName)
+        edit.setSelection(edit.text.length)
+        val box = FrameLayout(this)
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        box.addView(edit)
+        AlertDialog.Builder(this)
+            .setTitle("Device name")
+            .setView(box)
+            .setPositiveButton("Simpan") { _, _ ->
+                val n = edit.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    Engine.setSelfName(n)
+                    toast("Nama perangkat: " + Engine.selfName)
+                    render()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    // ---------- FUNGSI BANTU UI ----------
+
+    private fun topBar(title: String, onBack: () -> Unit, actionIcon: Int = 0, actionTint: Int = C_WHITE, onAction: (() -> Unit)? = null): LinearLayout {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(C_NAVY)
+        bar.setPadding(dp(4), 0, dp(4), 0)
+        val back = ImageButton(this)
+        back.setImageResource(R.drawable.ic_back)
+        back.setColorFilter(C_WHITE)
+        back.background = null
+        back.setPadding(dp(12), dp(12), dp(12), dp(12))
+        back.contentDescription = "Back"
+        back.setOnClickListener { onBack() }
+        bar.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val tv = txt(title, 20f, C_WHITE, true)
+        tv.isSingleLine = true
+        tv.ellipsize = TextUtils.TruncateAt.END
+        tv.setPadding(dp(6), 0, 0, 0)
+        bar.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (actionIcon != 0 && onAction != null) {
+            val b = ImageButton(this)
+            b.setImageResource(actionIcon)
+            b.setColorFilter(actionTint)
+            b.background = null
+            b.setPadding(dp(12), dp(12), dp(12), dp(12))
+            b.setOnClickListener { onAction() }
+            bar.addView(b, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        return bar
+    }
+
+    private fun optionRow(iconRes: Int, title: String, sub: String, right: String, onClick: () -> Unit): View {
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(16), dp(12), dp(16), dp(12))
+        val ic = icon(iconRes, 34, C_CYAN)
+        (ic.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(16)
+        row.addView(ic)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(txt(title, 16f, C_CYAN, true))
+        if (sub.isNotEmpty()) col.addView(txt(sub, 12.5f, C_WHITE))
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (right.isNotEmpty()) {
+            val r = txt(right, 12f, C_GREY)
+            val rlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            rlp.marginStart = dp(8)
+            row.addView(r, rlp)
+        }
+        row.isClickable = true
+        row.isFocusable = true
+        row.setOnClickListener { onClick() }
+        wrap.addView(row)
+        wrap.addView(divider())
+        return wrap
+    }
+
+    private fun txt(t: String, sp: Float, color: Int, bold: Boolean = false, condensed: Boolean = false): TextView {
         val v = TextView(this)
-        v.text = text
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        v.text = t
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         v.setTextColor(color)
-        if (bold) v.setTypeface(null, Typeface.BOLD)
-        v.setLineSpacing(0f, 1.15f)
-        if (bottom > 0) v.setPadding(0, 0, 0, dp(bottom))
+        if (condensed) v.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        else if (bold) v.typeface = Typeface.DEFAULT_BOLD
+        v.setLineSpacing(0f, 1.1f)
         return v
     }
 
-    private fun space(v: Int): View {
-        val s = View(this)
-        s.layoutParams = LinearLayout.LayoutParams(1, dp(v))
-        return s
+    private fun icon(res: Int, sizeDp: Int, tint: Int): ImageView {
+        val v = ImageView(this)
+        v.setImageResource(res)
+        v.setColorFilter(tint)
+        v.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return v
     }
 
     private fun divider(): View {
-        val s = View(this)
-        s.setBackgroundColor(0xFF2A3145.toInt())
-        s.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-        return s
+        val v = View(this)
+        v.setBackgroundColor(C_LINE)
+        v.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        return v
     }
 
-    private fun lp(w: Int, h: Int, bottom: Int = 0): LinearLayout.LayoutParams {
-        val p = LinearLayout.LayoutParams(w, h)
-        p.bottomMargin = dp(bottom)
-        return p
+    private fun rounded(bg: Int, stroke: Int, strokeDp: Int, radiusDp: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.RECTANGLE
+        d.setColor(bg)
+        d.cornerRadius = dp(radiusDp).toFloat()
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), stroke)
+        return d
     }
 
-    private fun action(text: String, bg: Int, fg: Int, onClick: () -> Unit): Button {
-        val b = Button(this)
-        b.text = text
-        b.isAllCaps = false
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        b.setTextColor(fg)
-        b.backgroundTintList = ColorStateList.valueOf(bg)
-        b.isFocusable = true
-        b.isClickable = true
-        b.setOnClickListener { onClick() }
-        return b
+    private fun topMarginLp(top: Int): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = top
+        return lp
     }
+
+    private fun widthWithTop(top: Int): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = top
+        return lp
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
-    private fun toggleReceive() {
-        if (Engine.receiving) {
-            setAutoReceive(false)
-            Engine.stopReceive()
-        } else {
-            setAutoReceive(true)
-            if (!Engine.startReceive()) {
-                setAutoReceive(false)
-                toast(Engine.lastError ?: "Gagal mengaktifkan mode terima")
-            } else if (Engine.storage.treeUri() == null) {
-                toast("Tips: pilih folder tujuan (bisa di kartu SD) lewat tombol Ubah folder tujuan")
-            }
+    private fun copyText(s: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("KirimAja", s))
+            toast("Disalin: " + s)
+        } catch (_: Exception) {
+            toast(s)
         }
-        render()
     }
+
+    // ---------- PENERIMAAN PREFERENSI & PEMILIH FILE ----------
+
+    private fun isAutoReceive(): Boolean = getSharedPreferences("kirimaja", MODE_PRIVATE).getBoolean("auto_receive", false)
+    private fun setAutoReceive(v: Boolean) { getSharedPreferences("kirimaja", MODE_PRIVATE).edit().putBoolean("auto_receive", v).apply() }
 
     private fun pickDestTree() {
         try {
@@ -255,22 +622,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pickFiles(d: Device) {
-        pendingDevice = d
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
-        i.addCategory(Intent.CATEGORY_OPENABLE)
-        i.type = "*/*"
-        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            startActivityForResult(i, REQ_FILES)
-        } catch (e: Exception) {
-            toast("Tidak bisa membuka pemilih file")
-        }
-    }
-
-    private fun pickFolderSend(d: Device) {
-        pendingDevice = d
+    private fun pickFolderSend() {
         try {
             val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -280,12 +632,25 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pickDoc(mime: String, extra: Array<String>?) {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.type = mime
+            if (extra != null) i.putExtra(Intent.EXTRA_MIME_TYPES, extra)
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivityForResult(i, REQ_DOC)
+        } catch (e: Exception) {
+            toast("Tidak bisa membuka pemilih file")
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
-            REQ_FILES -> {
-                val dev = pendingDevice ?: return
+            REQ_DOC -> {
                 val items = ArrayList<SendItem>()
                 val clip = data.clipData
                 if (clip != null) {
@@ -297,33 +662,28 @@ class MainActivity : Activity() {
                     val u = data.data
                     if (u != null) items.add(SendItem(u, SafUtil.nameOf(this, u), SafUtil.sizeOf(this, u)))
                 }
-                if (items.isEmpty()) toast("Tidak ada file dipilih")
-                else {
-                    toast("Mengirim " + items.size + " file ke " + dev.name)
-                    Engine.sendTo(dev, items)
-                }
+                if (items.isEmpty()) { toast("Tidak ada file dipilih"); return }
+                picked.clear()
+                picked.addAll(items)
+                screen = Screen.DEVICES
+                render()
             }
             REQ_SEND_TREE -> {
-                val dev = pendingDevice ?: return
                 val tree = data.data ?: return
-                try {
-                    contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: Exception) { }
+                try { contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
                 val items = SafUtil.listTree(this, tree)
-                if (items.isEmpty()) toast("Folder kosong atau tidak bisa dibaca")
-                else {
-                    toast("Mengirim " + items.size + " file ke " + dev.name)
-                    Engine.sendTo(dev, items)
-                }
+                if (items.isEmpty()) { toast("Folder kosong atau tidak bisa dibaca"); return }
+                picked.clear()
+                picked.addAll(items)
+                screen = Screen.DEVICES
+                render()
             }
             REQ_DEST_TREE -> {
                 val tree = data.data ?: return
-                try {
-                    contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                } catch (_: Exception) { }
+                try { contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) { }
                 Engine.storage.setTree(tree)
                 toast("Folder tujuan disimpan: " + Engine.storage.folderLabel())
-                Engine.notifyChange()
+                render()
             }
         }
     }
