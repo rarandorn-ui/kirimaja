@@ -32,15 +32,18 @@ jobs:
           set -o pipefail
           gradle installDist --no-daemon --console=plain --stacktrace 2>&1 | tee ../desktop-build.log
 
-      - name: Tulis error ke ringkasan bila gagal
+      - name: Tulis log ke branch ci-logs bila gagal
         if: failure()
         run: |
-          {
-            echo "### Build desktop gagal"
-            echo '```'
-            grep -n -E "^e: |error:|FAILURE|Execution failed|Caused by|FAILED|Unresolved reference|Cannot|not found" desktop-build.log | head -100
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p /tmp/cilog
+          cp desktop-build.log /tmp/cilog/desktop-build.log 2>/dev/null || echo "log tidak terbaca" > /tmp/cilog/desktop-build.log
+          cd /tmp/cilog
+          git init -q -b ci-logs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -qm "log build desktop gagal run $GITHUB_RUN_NUMBER"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-logs
 
       - name: Kemas ZIP
         if: success()
