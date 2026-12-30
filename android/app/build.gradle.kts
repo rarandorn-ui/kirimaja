@@ -11,14 +11,14 @@ android {
         applicationId = "com.rarandorn.kirimaja"
         minSdk = 23
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Build pertama memakai debug key supaya APK rilis langsung bisa dipasang.
+            // Masih memakai debug key supaya APK rilis langsung bisa dipasang.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
